@@ -8,10 +8,13 @@ target_cpu = "x64"
 is_debug = false
 is_official_build = false
 is_component_build = false
-symbol_level = 1
+# The package is stripped anyway; no symbols keep the link fast.
+symbol_level = 0
 blink_symbol_level = 0
 v8_symbol_level = 0
-dcheck_always_on = true
+# DCHECKs cost a lot of time in a release build (they were on while the
+# port was brought up).
+dcheck_always_on = false
 
 # The host toolchain uses the build container's system libraries; the
 # target uses the Hurd sysroot passed in target_sysroot.

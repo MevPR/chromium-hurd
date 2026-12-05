@@ -1,0 +1,23 @@
+diff --git a/third_party/swiftshader/src/Reactor/Debug.cpp b/third_party/swiftshader/src/Reactor/Debug.cpp
+index cdb1afc..abda8b9 100644
+--- a/third_party/swiftshader/src/Reactor/Debug.cpp
++++ b/third_party/swiftshader/src/Reactor/Debug.cpp
+@@ -29,7 +29,7 @@
+ #	include <sys/types.h>
+ #elif defined(_WIN32) || defined(_WIN64)
+ #	include <windows.h>
+-#elif defined(__APPLE__) || defined(__MACH__)
++#elif defined(__APPLE__) || (defined(__MACH__) && !defined(__GNU__))
+ #	include <sys/sysctl.h>
+ #	include <unistd.h>
+ #endif
+@@ -46,7 +46,8 @@ namespace {
+ 
+ bool IsUnderDebugger()
+ {
+-#if defined(PTRACE) && !defined(__APPLE__) && !defined(__MACH__)
++#if defined(PTRACE) && !defined(__APPLE__) && \
++    (!defined(__MACH__) || defined(__GNU__))  // GNU/Hurd runs on Mach too
+ 	static bool checked = false;
+ 	static bool res = false;
+ 

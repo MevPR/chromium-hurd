@@ -13,6 +13,7 @@ sandbox.patch
 services.patch
 third_party-abseil-cpp.patch
 third_party-angle.patch
+third_party-blink.patch
 third_party-cpu_features.patch
 third_party-cpuinfo.patch
 third_party-crashpad.patch
@@ -27,6 +28,7 @@ third_party-libdrm.patch
 third_party-libsync.patch
 third_party-perfetto.patch
 third_party-rust.patch
+third_party-swiftshader.patch
 third_party-webrtc.patch
 third_party-xnnpack.patch
 ui.patch

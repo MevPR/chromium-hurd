@@ -7,9 +7,14 @@ git repository, so `git diff` shows exactly what the port changes:
 
 ```sh
 SRC=$(scripts/fetch-source.sh "$WORK")
-cd "$SRC" && git init -q && git add -A && git commit -qm "Chromium $(cat CHROMIUM_VERSION)"
+cd "$SRC" && git init -q && git add -A -f && git commit -qm "Chromium $(cat CHROMIUM_VERSION)"
 cd - && scripts/apply-patches.sh "$SRC"
 ```
+
+`-f` matters: Chromium's `.gitignore` files exclude some directories that
+are part of the tarball and built, e.g. `third_party/swiftshader`. Without
+it, changes there never show up in `git diff` and are silently left out of
+the exported patches (this lost the SwiftShader changes of 0hurd1/0hurd2).
 
 Edit files in `$SRC`, then regenerate the patch set:
 

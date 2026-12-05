@@ -1,6 +1,6 @@
 # Status
 
-Chromium 157.0.8103.78 → Debian GNU/Hurd amd64. Last updated: 2026-11-18.
+Chromium 157.0.8103.78 → Debian GNU/Hurd amd64. Last updated: 2026-12-05.
 
 ## Milestones
 
@@ -23,6 +23,11 @@ Chromium 157.0.8103.78 → Debian GNU/Hurd amd64. Last updated: 2026-11-18.
 | WebGL in an X11 window via SwANGLE (SwiftShader Vulkan) | ✅ |
 | Debian binary package (`scripts/make-deb.py`), installs with apt on unstable | ✅ |
 | Prebuilt package published as a [GitHub release](https://github.com/MevPR/chromium-hurd/releases/latest) | ✅ |
+| Release build without `dcheck_always_on` (0hurd3) | ✅ |
+| Identifies as GNU/Hurd: user agent `X11; GNU/Hurd x86_64`, `navigator.platform` `GNU/Hurd x86_64`, `Sec-CH-UA-Platform` `GNU/Hurd` | ✅ |
+| `--disable-gpu` works: PartitionAlloc decommit no longer races other threads (no non-atomic `mmap(MAP_FIXED)`) | ✅ |
+| Child processes start reliably: fork no longer copies a held glibc `_hurd_id.lock` ([hurd_fork_id_guard.cc](../overlay/base/process/hurd_fork_id_guard.cc)) | ✅ |
+| 50 of 50 cold starts to a painted page on an SMP GNU Mach under parallel load | ✅ |
 
 ## Disabled features
 
@@ -59,5 +64,10 @@ Chromium 157.0.8103.78 → Debian GNU/Hurd amd64. Last updated: 2026-11-18.
   `run-chrome` passes `--ipc-connection-timeout=120`. The GPU watchdog
   likewise kills the GPU process while SwiftShader renders, so `run-chrome`
   also passes `--disable-gpu-watchdog`.
+* Debian's libpipe can let pflocal crash under load (`pipe_pair_select`
+  links one wait node into two pipes); the X session then dies. Seen on an
+  SMP GNU Mach, where a fixed libpipe is needed.
+* Without OpenGL, start with `--disable-gpu`; SwiftShader in the GPU
+  process is slow and only needed for WebGL.
 * Performance under QEMU emulation is too slow for real browsing; real
   hardware or KVM is needed.

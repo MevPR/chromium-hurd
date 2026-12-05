@@ -1,5 +1,5 @@
 diff --git a/components/crash/core/app/BUILD.gn b/components/crash/core/app/BUILD.gn
-index ffbbd8cad5..34fa636e1a 100644
+index ffbbd8c..34fa636 100644
 --- a/components/crash/core/app/BUILD.gn
 +++ b/components/crash/core/app/BUILD.gn
 @@ -133,7 +133,10 @@ static_library("app") {
@@ -15,7 +15,7 @@ index ffbbd8cad5..34fa636e1a 100644
  
    if (is_ios) {
 diff --git a/components/crash/core/app/crashpad_linux.cc b/components/crash/core/app/crashpad_linux.cc
-index 879b0a5d1e..51b386a6ed 100644
+index 879b0a5..51b386a 100644
 --- a/components/crash/core/app/crashpad_linux.cc
 +++ b/components/crash/core/app/crashpad_linux.cc
 @@ -113,8 +113,14 @@ void InformCrashReporterThatCrashpadIsReady() {
@@ -55,7 +55,7 @@ index 879b0a5d1e..51b386a6ed 100644
  
  }  // namespace internal
 diff --git a/components/cross_device/nearby/system_clock.cc b/components/cross_device/nearby/system_clock.cc
-index cd30c69a01..ac46799545 100644
+index cd30c69..ac46799 100644
 --- a/components/cross_device/nearby/system_clock.cc
 +++ b/components/cross_device/nearby/system_clock.cc
 @@ -34,7 +34,12 @@ absl::Time SystemClock::ElapsedRealtime() {
@@ -72,7 +72,7 @@ index cd30c69a01..ac46799545 100644
    return absl::TimeFromTimespec(ts);
  #else
 diff --git a/components/dbus/xdg/file_transfer_portal.cc b/components/dbus/xdg/file_transfer_portal.cc
-index 0fbd58daa7..61d5bb75de 100644
+index 0fbd58d..61d5bb7 100644
 --- a/components/dbus/xdg/file_transfer_portal.cc
 +++ b/components/dbus/xdg/file_transfer_portal.cc
 @@ -124,7 +124,12 @@ class FileTransferSession : public base::SelfDeleting {
@@ -88,8 +88,31 @@ index 0fbd58daa7..61d5bb75de 100644
        if (fd < 0) {
          LOG(ERROR) << "Failed to open file for transfer: " << file;
        } else {
+diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
+index bf4a896..67dac2b 100644
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -300,6 +300,8 @@ std::string GetUnifiedPlatform() {
+   return "Windows NT 10.0; Win64; x64";
+ #elif BUILDFLAG(IS_FUCHSIA)
+   return "Fuchsia";
++#elif BUILDFLAG(IS_HURD)
++  return "X11; GNU/Hurd x86_64";
+ #elif BUILDFLAG(IS_LINUX)
+   return "X11; Linux x86_64";
+ #elif BUILDFLAG(IS_IOS)
+@@ -627,6 +629,9 @@ std::string GetPlatformForUAMetadata() {
+ #else
+   return "Chromium OS";
+ #endif
++#elif BUILDFLAG(IS_HURD)
++  // version_info::GetOSType() is "Linux" (IS_LINUX is set for the Hurd too).
++  return "GNU/Hurd";
+ #else
+   return std::string(version_info::GetOSType());
+ #endif
 diff --git a/components/gwp_asan/crash_handler/crash_analyzer.cc b/components/gwp_asan/crash_handler/crash_analyzer.cc
-index 3f19e3364d..c4a313daef 100644
+index 3f19e33..c4a313d 100644
 --- a/components/gwp_asan/crash_handler/crash_analyzer.cc
 +++ b/components/gwp_asan/crash_handler/crash_analyzer.cc
 @@ -316,10 +316,14 @@ bool CrashAnalyzer::AnalyzeLightweightDetectorCrash(
@@ -109,7 +132,7 @@ index 3f19e3364d..c4a313daef 100644
        // https://opensource.apple.com/source/xnu/xnu-1699.24.8/osfmk/i386/trap.c
        exception->Exception() == EXC_BAD_ACCESS &&
 diff --git a/components/named_mojo_ipc_server/connection_info.h b/components/named_mojo_ipc_server/connection_info.h
-index dbdad3bdc6..d40298add1 100644
+index dbdad3b..d40298a 100644
 --- a/components/named_mojo_ipc_server/connection_info.h
 +++ b/components/named_mojo_ipc_server/connection_info.h
 @@ -32,6 +32,14 @@ struct ConnectionInfo {
@@ -128,7 +151,7 @@ index dbdad3bdc6..d40298add1 100644
    ucred credentials{};
  #elif BUILDFLAG(IS_WIN)
 diff --git a/components/named_mojo_ipc_server/named_mojo_server_endpoint_connector_linux.cc b/components/named_mojo_ipc_server/named_mojo_server_endpoint_connector_linux.cc
-index c5cf0b732f..a962430050 100644
+index c5cf0b7..a962430 100644
 --- a/components/named_mojo_ipc_server/named_mojo_server_endpoint_connector_linux.cc
 +++ b/components/named_mojo_ipc_server/named_mojo_server_endpoint_connector_linux.cc
 @@ -84,6 +84,12 @@ void NamedMojoServerEndpointConnectorLinux::OnSocketReady() {
@@ -153,7 +176,7 @@ index c5cf0b732f..a962430050 100644
  
  bool NamedMojoServerEndpointConnectorLinux::TryStart() {
 diff --git a/components/os_crypt/async/browser/secret_portal_key_provider.cc b/components/os_crypt/async/browser/secret_portal_key_provider.cc
-index 5527777ca5..f573274aa8 100644
+index 5527777..f573274 100644
 --- a/components/os_crypt/async/browser/secret_portal_key_provider.cc
 +++ b/components/os_crypt/async/browser/secret_portal_key_provider.cc
 @@ -5,7 +5,18 @@
@@ -176,7 +199,7 @@ index 5527777ca5..f573274aa8 100644
  #include <array>
  #include <utility>
 diff --git a/components/policy/core/common/cloud/cloud_policy_util.cc b/components/policy/core/common/cloud/cloud_policy_util.cc
-index 1fb1b09ff3..0a2f48932c 100644
+index 1fb1b09..0a2f489 100644
 --- a/components/policy/core/common/cloud/cloud_policy_util.cc
 +++ b/components/policy/core/common/cloud/cloud_policy_util.cc
 @@ -94,6 +94,10 @@ const int kMinimumVersionForExtensionInstallPolicy = 146;
@@ -191,7 +214,7 @@ index 1fb1b09ff3..0a2f48932c 100644
    if (gethostname(hostname, HOST_NAME_MAX) == 0)  // Success.
      return hostname;
 diff --git a/components/policy/tools/generate_policy_source.gni b/components/policy/tools/generate_policy_source.gni
-index 9bfa540933..2f6825dccd 100644
+index 9bfa540..2f6825d 100644
 --- a/components/policy/tools/generate_policy_source.gni
 +++ b/components/policy/tools/generate_policy_source.gni
 @@ -17,6 +17,13 @@ import("//components/policy/resources/policy_templates.gni")
@@ -218,7 +241,7 @@ index 9bfa540933..2f6825dccd 100644
      if (!chunking) {
        args += [ "--no-chunking" ]
 diff --git a/components/power_metrics/BUILD.gn b/components/power_metrics/BUILD.gn
-index ddcc4237b7..4db32aabc7 100644
+index ddcc423..4db32aa 100644
 --- a/components/power_metrics/BUILD.gn
 +++ b/components/power_metrics/BUILD.gn
 @@ -41,7 +41,8 @@ static_library("power_metrics") {
@@ -232,7 +255,7 @@ index ddcc4237b7..4db32aabc7 100644
        "energy_metrics_provider_linux.cc",
        "energy_metrics_provider_linux.h",
 diff --git a/components/power_metrics/energy_metrics_provider.cc b/components/power_metrics/energy_metrics_provider.cc
-index 29683e05ff..ab92480d7a 100644
+index 29683e0..ab92480 100644
 --- a/components/power_metrics/energy_metrics_provider.cc
 +++ b/components/power_metrics/energy_metrics_provider.cc
 @@ -7,7 +7,7 @@
@@ -254,7 +277,7 @@ index 29683e05ff..ab92480d7a 100644
  #else
    return nullptr;
 diff --git a/components/sync_device_info/local_device_info_util_linux.cc b/components/sync_device_info/local_device_info_util_linux.cc
-index cf65cf4759..7fb0a79414 100644
+index cf65cf4..7fb0a79 100644
 --- a/components/sync_device_info/local_device_info_util_linux.cc
 +++ b/components/sync_device_info/local_device_info_util_linux.cc
 @@ -12,6 +12,10 @@
@@ -269,7 +292,7 @@ index cf65cf4759..7fb0a79414 100644
    if (gethostname(hostname, HOST_NAME_MAX) == 0) {  // Success.
      // Many Linux installations default to "localhost" or
 diff --git a/components/variations/field_trial_config/BUILD.gn b/components/variations/field_trial_config/BUILD.gn
-index ae6d8ef5a5..c25657af39 100644
+index ae6d8ef..c25657a 100644
 --- a/components/variations/field_trial_config/BUILD.gn
 +++ b/components/variations/field_trial_config/BUILD.gn
 @@ -20,6 +20,9 @@ action("field_trial_testing_config_action") {

@@ -1,20 +1,23 @@
 diff --git a/base/BUILD.gn b/base/BUILD.gn
-index 2587bd828b..cb91c89566 100644
+index 2587bd8..ad8eea9 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -1120,7 +1120,10 @@ component("base") {
+@@ -1120,7 +1120,13 @@ component("base") {
      ]
    }
  
 -  if (is_linux || is_chromeos || is_android) {
 +  if (is_hurd) {
 +    # There is no inotify (or other file change notification API) on the Hurd.
-+    sources += [ "files/file_path_watcher_stub.cc" ]
++    sources += [
++      "files/file_path_watcher_stub.cc",
++      "process/hurd_fork_id_guard.cc",
++    ]
 +  } else if (is_linux || is_chromeos || is_android) {
      sources += [
        "files/file_path_watcher_inotify.cc",
        "files/file_path_watcher_inotify.h",
-@@ -4432,6 +4435,11 @@ test("base_unittests") {
+@@ -4432,6 +4438,11 @@ test("base_unittests") {
      deps += [ ":stack_canary_linux_unittests" ]
    }
  
@@ -27,7 +30,7 @@ index 2587bd828b..cb91c89566 100644
  
    if (is_posix) {
 diff --git a/base/allocator/partition_allocator/partition_alloc.gni b/base/allocator/partition_allocator/partition_alloc.gni
-index fdf65be88f..30bf8082f4 100644
+index fdf65be..30bf808 100644
 --- a/base/allocator/partition_allocator/partition_alloc.gni
 +++ b/base/allocator/partition_allocator/partition_alloc.gni
 @@ -545,8 +545,8 @@ assert(!use_asan_backup_ref_ptr || use_raw_ptr_hookable_impl,
@@ -42,7 +45,7 @@ index fdf65be88f..30bf8082f4 100644
  declare_args() {
    enable_pkeys = is_pkeys_available
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/build_config.h b/base/allocator/partition_allocator/src/partition_alloc/build_config.h
-index a124902743..22fc848c72 100644
+index a124902..22fc848 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/build_config.h
 +++ b/base/allocator/partition_allocator/src/partition_alloc/build_config.h
 @@ -74,7 +74,11 @@
@@ -73,7 +76,7 @@ index a124902743..22fc848c72 100644
  #define PA_BUILDFLAG_INTERNAL_IS_LINUX() (1)
  #else
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/linux_name_region.h b/base/allocator/partition_allocator/src/partition_alloc/linux_name_region.h
-index 7824c66ab7..77a776f9af 100644
+index 7824c66..77a776f 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/linux_name_region.h
 +++ b/base/allocator/partition_allocator/src/partition_alloc/linux_name_region.h
 @@ -9,8 +9,9 @@
@@ -89,7 +92,7 @@ index 7824c66ab7..77a776f9af 100644
  
  #if (PA_BUILDFLAG(IS_LINUX) || PA_BUILDFLAG(IS_CHROMEOS)) && \
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.h b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.h
-index 0711808209..3583a1bdda 100644
+index 0711808..3583a1b 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.h
 +++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.h
 @@ -279,7 +279,9 @@ bool DecommitAndZeroSystemPages(void* address,
@@ -104,10 +107,24 @@ index 0711808209..3583a1bdda 100644
  #else
    return true;
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h b/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
-index 2c35ada4f8..52f983f7f4 100644
+index 2c35ada..77468a6 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
 +++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
-@@ -221,7 +221,12 @@ void DecommitSystemPagesInternal(
+@@ -32,6 +32,13 @@
+ #include <sys/resource.h>
+ #endif
+ 
++#if PA_BUILDFLAG(IS_HURD)
++// GNU Mach's headers lack C++ linkage specifications.
++extern "C" {
++#include <mach.h>
++}
++#endif
++
+ #ifndef MAP_ANONYMOUS
+ #define MAP_ANONYMOUS MAP_ANON
+ #endif
+@@ -221,7 +228,12 @@ void DecommitSystemPagesInternal(
      // Memory may not be writable.
      size_t size = std::min(length, 2 * SystemPageSize());
      void* ptr = reinterpret_cast<void*>(address);
@@ -120,7 +137,41 @@ index 2c35ada4f8..52f983f7f4 100644
      PA_UNSAFE_TODO(memset(ptr, 0xcc, size));
    }
  #endif
-@@ -332,7 +337,15 @@ void DiscardSystemPagesInternal(uintptr_t address, size_t length) {
+@@ -247,6 +259,33 @@ bool DecommitAndZeroSystemPagesInternal(uintptr_t address,
+   fd = VM_MAKE_TAG(static_cast<int>(page_tag));
+ #endif
+ 
++#if PA_BUILDFLAG(IS_HURD)
++  // On GNU/Hurd, mmap(MAP_FIXED) over an existing mapping is not atomic:
++  // glibc deallocates the range and then maps it again, so a concurrent
++  // mmap() in another thread can take part of the hole, the second step
++  // fails, and the range no longer belongs to the pool. Replace the pages in
++  // place instead: vm_copy() fresh zero-fill memory over them, which frees
++  // the old pages without unmapping the range, then make them inaccessible.
++  {
++    void* ptr = reinterpret_cast<void*>(address);
++    if (mprotect(ptr, length, PROT_READ | PROT_WRITE) != 0) {
++      return false;
++    }
++    vm_address_t zero = 0;
++    if (vm_allocate(mach_task_self(), &zero, length, /*anywhere=*/TRUE) !=
++        KERN_SUCCESS) {
++      return false;
++    }
++    kern_return_t kr = vm_copy(mach_task_self(), zero, length, address);
++    vm_deallocate(mach_task_self(), zero, length);
++    if (kr != KERN_SUCCESS) {
++      return false;
++    }
++    PA_CHECK(mprotect(ptr, length, PROT_NONE) == 0);
++    return true;
++  }
++#endif  // PA_BUILDFLAG(IS_HURD)
++
+   // https://pubs.opengroup.org/onlinepubs/9699919799/functions/mmap.html: "If
+   // a MAP_FIXED request is successful, then any previous mappings [...] for
+   // those whole pages containing any part of the address range [pa,pa+len)
+@@ -332,7 +371,15 @@ void DiscardSystemPagesInternal(uintptr_t address, size_t length) {
    // performance benefits unclear.
    //
    // Therefore, we just do the simple thing: MADV_DONTNEED.
@@ -137,7 +188,7 @@ index 2c35ada4f8..52f983f7f4 100644
  }
  
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc
-index a3874e5b41..35b0413456 100644
+index a3874e5..35b0413 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc
 +++ b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc
 @@ -12,6 +12,10 @@
@@ -168,7 +219,7 @@ index a3874e5b41..35b0413456 100644
    // `third_party/linux_syscall_support.h`.
    //
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/threading/platform_thread_posix.cc b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/threading/platform_thread_posix.cc
-index ff4bf714e4..bb6a2d00b8 100644
+index ff4bf71..bb6a2d0 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/threading/platform_thread_posix.cc
 +++ b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/threading/platform_thread_posix.cc
 @@ -35,6 +35,10 @@ PlatformThreadId PlatformThread::CurrentId() {
@@ -183,7 +234,7 @@ index ff4bf714e4..bb6a2d00b8 100644
    // Unlike base/threading/platform_thread_posix.cc, we avoid using thread_local
    // for thread_id caching. This prevents reentrancy issues within
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_config.h b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_config.h
-index 58b66e834a..2bc248f314 100644
+index 58b66e8..2bc248f 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_config.h
 +++ b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_config.h
 @@ -50,9 +50,10 @@ static_assert(sizeof(void*) != 8, "");
@@ -201,7 +252,7 @@ index 58b66e834a..2bc248f314 100644
  // Need TLS support.
  #define PA_CONFIG_THREAD_CACHE_SUPPORTED() \
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_unittest.cc b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_unittest.cc
-index 3db0738079..f742746348 100644
+index 3db0738..f742746 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_unittest.cc
 +++ b/base/allocator/partition_allocator/src/partition_alloc/partition_alloc_unittest.cc
 @@ -66,7 +66,7 @@
@@ -235,7 +286,7 @@ index 3db0738079..f742746348 100644
  class MockPartitionStatsDumper : public PartitionStatsDumper {
   public:
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_tls.h b/base/allocator/partition_allocator/src/partition_alloc/partition_tls.h
-index 0093fad69b..d62392a3e6 100644
+index 0093fad..d62392a 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/partition_tls.h
 +++ b/base/allocator/partition_allocator/src/partition_alloc/partition_tls.h
 @@ -71,7 +71,9 @@ constexpr inline size_t kThreadCacheStorageSize =
@@ -284,7 +335,7 @@ index 0093fad69b..d62392a3e6 100644
    PA_DCHECK(!ret);
  }
 diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_tls_posix.cc b/base/allocator/partition_allocator/src/partition_alloc/partition_tls_posix.cc
-index 8259520502..d0a3b1eb98 100644
+index 8259520..d0a3b1e 100644
 --- a/base/allocator/partition_allocator/src/partition_alloc/partition_tls_posix.cc
 +++ b/base/allocator/partition_allocator/src/partition_alloc/partition_tls_posix.cc
 @@ -21,6 +21,11 @@ namespace partition_alloc::internal {
@@ -300,7 +351,7 @@ index 8259520502..d0a3b1eb98 100644
  Lock g_tls_key_lock;
  }  // namespace
 diff --git a/base/debug/proc_maps_linux.cc b/base/debug/proc_maps_linux.cc
-index 826feb7629..cc40dd307a 100644
+index 826feb7..cc40dd3 100644
 --- a/base/debug/proc_maps_linux.cc
 +++ b/base/debug/proc_maps_linux.cc
 @@ -223,7 +223,10 @@ std::optional<SmapsRollup> ReadAndParseSmapsRollup() {
@@ -315,7 +366,7 @@ index 826feb7629..cc40dd307a 100644
    }
  
 diff --git a/base/debug/stack_trace_posix.cc b/base/debug/stack_trace_posix.cc
-index d4b6111077..feaa34e06c 100644
+index d4b6111..feaa34e 100644
 --- a/base/debug/stack_trace_posix.cc
 +++ b/base/debug/stack_trace_posix.cc
 @@ -72,6 +72,11 @@
@@ -453,7 +504,7 @@ index d4b6111077..feaa34e06c 100644
    // Opens all object files and caches their file descriptors.
    void OpenSymbolFiles() {
 diff --git a/base/files/dir_reader_posix.h b/base/files/dir_reader_posix.h
-index 7fbda52ab4..c1d637f951 100644
+index 7fbda52..c1d637f 100644
 --- a/base/files/dir_reader_posix.h
 +++ b/base/files/dir_reader_posix.h
 @@ -16,8 +16,11 @@
@@ -480,7 +531,7 @@ index 7fbda52ab4..c1d637f951 100644
  #else
  typedef DirReaderFallback DirReaderPosix;
 diff --git a/base/files/drive_info_posix.cc b/base/files/drive_info_posix.cc
-index 486f8f93b2..a56fa80b60 100644
+index 486f8f9..a56fa80 100644
 --- a/base/files/drive_info_posix.cc
 +++ b/base/files/drive_info_posix.cc
 @@ -17,7 +17,7 @@
@@ -503,7 +554,7 @@ index 486f8f93b2..a56fa80b60 100644
    return drive_info;
  #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
 diff --git a/base/files/drive_info_unittest.cc b/base/files/drive_info_unittest.cc
-index ede1f5357b..75fd2ab679 100644
+index ede1f53..75fd2ab 100644
 --- a/base/files/drive_info_unittest.cc
 +++ b/base/files/drive_info_unittest.cc
 @@ -21,7 +21,9 @@ void TestForReasonableDriveInfo(const std::optional<DriveInfo>& info) {
@@ -518,7 +569,7 @@ index ede1f5357b..75fd2ab679 100644
    EXPECT_NE(info->is_removable, std::nullopt);
  
 diff --git a/base/files/file_path_watcher_stub.cc b/base/files/file_path_watcher_stub.cc
-index a29f53cdc3..73e179c548 100644
+index a29f53c..73e179c 100644
 --- a/base/files/file_path_watcher_stub.cc
 +++ b/base/files/file_path_watcher_stub.cc
 @@ -8,11 +8,14 @@
@@ -557,7 +608,7 @@ index a29f53cdc3..73e179c548 100644
 +
  }  // namespace base
 diff --git a/base/files/file_posix.cc b/base/files/file_posix.cc
-index c0097f4b6e..c89151c858 100644
+index c0097f4..c89151c 100644
 --- a/base/files/file_posix.cc
 +++ b/base/files/file_posix.cc
 @@ -615,7 +615,15 @@ void File::DoInitialize(const FilePath& path, uint32_t flags) {
@@ -577,7 +628,7 @@ index c0097f4b6e..c89151c858 100644
    mode_t mode = S_IRUSR | S_IWUSR;
  #if BUILDFLAG(IS_CHROMEOS)
 diff --git a/base/files/file_unittest.cc b/base/files/file_unittest.cc
-index fd9512b52a..9795e9c4a7 100644
+index fd9512b..9795e9c 100644
 --- a/base/files/file_unittest.cc
 +++ b/base/files/file_unittest.cc
 @@ -555,7 +555,9 @@ TEST(FileTest, Length) {
@@ -592,7 +643,7 @@ index fd9512b52a..9795e9c4a7 100644
    const int64_t kBigFileLength = 5'000'000'000;
    EXPECT_TRUE(file.SetLength(kBigFileLength));
 diff --git a/base/files/file_util_posix.cc b/base/files/file_util_posix.cc
-index 538fdbc604..1d60d007d7 100644
+index 538fdbc..1d60d00 100644
 --- a/base/files/file_util_posix.cc
 +++ b/base/files/file_util_posix.cc
 @@ -646,8 +646,8 @@ std::string AppendModeCharacter(std::string_view mode, char mode_char) {
@@ -628,7 +679,7 @@ index 538fdbc604..1d60d007d7 100644
    File file(file_path, File::FLAG_OPEN | File::FLAG_READ);
    if (!file.IsValid()) {
 diff --git a/base/files/file_util_unittest.cc b/base/files/file_util_unittest.cc
-index ba1f66c7a3..c8f46b00a4 100644
+index ba1f66c..c8f46b0 100644
 --- a/base/files/file_util_unittest.cc
 +++ b/base/files/file_util_unittest.cc
 @@ -89,7 +89,7 @@
@@ -697,7 +748,7 @@ index ba1f66c7a3..c8f46b00a4 100644
  TEST_F(FileUtilTest, CopyFileContentsWithSendfileSeqFile) {
    // This test verifies the special case where we have a regular file with zero
 diff --git a/base/linux_util.cc b/base/linux_util.cc
-index a6b4fce5d4..72b0cb563a 100644
+index a6b4fce..72b0cb5 100644
 --- a/base/linux_util.cc
 +++ b/base/linux_util.cc
 @@ -15,6 +15,7 @@
@@ -717,7 +768,7 @@ index a6b4fce5d4..72b0cb563a 100644
  #include "base/strings/span_printf.h"
  #include "base/strings/string_number_conversions.h"
 diff --git a/base/memory/discardable_shared_memory.cc b/base/memory/discardable_shared_memory.cc
-index b44515c9ba..b65a9ec6c1 100644
+index b44515c..b65a9ec 100644
 --- a/base/memory/discardable_shared_memory.cc
 +++ b/base/memory/discardable_shared_memory.cc
 @@ -415,8 +415,12 @@ bool DiscardableSharedMemory::Purge(Time current_time) {
@@ -735,7 +786,7 @@ index b44515c9ba..b65a9ec6c1 100644
    // MADV_FREE_REUSABLE is similar to MADV_FREE, but also marks the pages with
    // the reusable bit, which allows both Activity Monitor and memory-infra to
 diff --git a/base/memory/platform_shared_memory_region_posix.cc b/base/memory/platform_shared_memory_region_posix.cc
-index d878fd30ef..f64956093f 100644
+index d878fd3..f649560 100644
 --- a/base/memory/platform_shared_memory_region_posix.cc
 +++ b/base/memory/platform_shared_memory_region_posix.cc
 @@ -87,6 +87,11 @@ std::optional<FDAccessModeError> CheckFDAccessMode(int fd, int expected_mode) {
@@ -759,7 +810,7 @@ index d878fd30ef..f64956093f 100644
  
  #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
 diff --git a/base/memory/platform_shared_memory_region_unittest.cc b/base/memory/platform_shared_memory_region_unittest.cc
-index 2f7d5f4726..d296f81ab7 100644
+index 2f7d5f4..d296f81 100644
 --- a/base/memory/platform_shared_memory_region_unittest.cc
 +++ b/base/memory/platform_shared_memory_region_unittest.cc
 @@ -397,7 +397,7 @@ TEST_F(PlatformSharedMemoryRegionTest, ConvertToUnsafeInvalidatesSecondHandle) {
@@ -772,7 +823,7 @@ index 2f7d5f4726..d296f81ab7 100644
  
  // Returns true if |fd| refers to a memfd. Regions are backed by memfd unless
 diff --git a/base/memory/protected_memory_posix.cc b/base/memory/protected_memory_posix.cc
-index 9e84b31e07..a9677c7934 100644
+index 9e84b31..a9677c7 100644
 --- a/base/memory/protected_memory_posix.cc
 +++ b/base/memory/protected_memory_posix.cc
 @@ -6,7 +6,12 @@
@@ -826,7 +877,7 @@ index 9e84b31e07..a9677c7934 100644
    const uintptr_t page_start =
        bits::AlignDown(reinterpret_cast<uintptr_t>(ptr), GetPageSize());
 diff --git a/base/message_loop/message_pump_epoll.cc b/base/message_loop/message_pump_epoll.cc
-index 91449482c8..76b2cb7c73 100644
+index 9144948..76b2cb7 100644
 --- a/base/message_loop/message_pump_epoll.cc
 +++ b/base/message_loop/message_pump_epoll.cc
 @@ -4,7 +4,14 @@
@@ -925,7 +976,7 @@ index 91449482c8..76b2cb7c73 100644
  
  void MessagePumpEpoll::BeginNativeWorkBatch() {
 diff --git a/base/message_loop/message_pump_epoll.h b/base/message_loop/message_pump_epoll.h
-index af6940162f..a91ff40452 100644
+index af69401..a91ff40 100644
 --- a/base/message_loop/message_pump_epoll.h
 +++ b/base/message_loop/message_pump_epoll.h
 @@ -6,7 +6,14 @@
@@ -957,7 +1008,7 @@ index af6940162f..a91ff40452 100644
    // Tracks when we should next record periodic metrics.
    base::TimeTicks next_metrics_time_;
 diff --git a/base/posix/can_lower_nice_to.cc b/base/posix/can_lower_nice_to.cc
-index d9117138b4..5edfba9905 100644
+index d911713..5edfba9 100644
 --- a/base/posix/can_lower_nice_to.cc
 +++ b/base/posix/can_lower_nice_to.cc
 @@ -46,6 +46,10 @@ bool CanLowerNiceTo(int nice_value) {
@@ -980,7 +1031,7 @@ index d9117138b4..5edfba9905 100644
  
  }  // namespace base::internal
 diff --git a/base/posix/unix_domain_socket.cc b/base/posix/unix_domain_socket.cc
-index 0490c59403..6808a8fb12 100644
+index 0490c59..6808a8f 100644
 --- a/base/posix/unix_domain_socket.cc
 +++ b/base/posix/unix_domain_socket.cc
 @@ -33,7 +33,15 @@ bool CreateSocketPair(ScopedFD* one, ScopedFD* two) {
@@ -1046,7 +1097,7 @@ index 0490c59403..6808a8fb12 100644
      // |pid| will legitimately be -1 if we read EOF, so only DCHECK if we
      // actually received a message.  Unfortunately, Linux allows sending zero
 diff --git a/base/posix/unix_domain_socket_unittest.cc b/base/posix/unix_domain_socket_unittest.cc
-index 678defed72..aca53fb9b1 100644
+index 678defe..aca53fb 100644
 --- a/base/posix/unix_domain_socket_unittest.cc
 +++ b/base/posix/unix_domain_socket_unittest.cc
 @@ -4,6 +4,7 @@
@@ -1058,7 +1109,7 @@ index 678defed72..aca53fb9b1 100644
  #include <stdint.h>
  #include <sys/socket.h>
 diff --git a/base/process/internal_linux.cc b/base/process/internal_linux.cc
-index 9f79de5ad0..f6fbcf3ecf 100644
+index 9f79de5..f6fbcf3 100644
 --- a/base/process/internal_linux.cc
 +++ b/base/process/internal_linux.cc
 @@ -21,8 +21,10 @@
@@ -1096,7 +1147,7 @@ index 9f79de5ad0..f6fbcf3ecf 100644
  }
  
 diff --git a/base/process/launch.h b/base/process/launch.h
-index b282410b47..73abada4f9 100644
+index b282410..73abada 100644
 --- a/base/process/launch.h
 +++ b/base/process/launch.h
 @@ -56,7 +56,10 @@ enum TerminationStatus : int;
@@ -1112,7 +1163,7 @@ index b282410b47..73abada4f9 100644
    (__builtin_constant_p(PTHREAD_STACK_MIN) ? PTHREAD_STACK_MIN : 131072)
  #else
 diff --git a/base/process/launch_posix.cc b/base/process/launch_posix.cc
-index 99427d5301..7fbf903c6f 100644
+index 99427d5..7fbf903 100644
 --- a/base/process/launch_posix.cc
 +++ b/base/process/launch_posix.cc
 @@ -73,12 +73,14 @@ namespace base {
@@ -1191,7 +1242,7 @@ index 99427d5301..7fbf903c6f 100644
  
  // This function runs on the stack specified on the clone call. It uses longjmp
 diff --git a/base/process/process_linux.cc b/base/process/process_linux.cc
-index 2618b503db..522b7345c4 100644
+index 2618b50..522b734 100644
 --- a/base/process/process_linux.cc
 +++ b/base/process/process_linux.cc
 @@ -5,7 +5,11 @@
@@ -1264,7 +1315,7 @@ index 2618b503db..522b7345c4 100644
  }
  
 diff --git a/base/process/process_util_unittest.cc b/base/process/process_util_unittest.cc
-index c955d0b30a..09fcf7fae3 100644
+index c955d0b..09fcf7f 100644
 --- a/base/process/process_util_unittest.cc
 +++ b/base/process/process_util_unittest.cc
 @@ -1420,7 +1420,7 @@ TEST_F(ProcessUtilTest, LaunchProcess) {
@@ -1286,7 +1337,7 @@ index c955d0b30a..09fcf7fae3 100644
    const pid_t kInitPid = 1;
    const pid_t pid = syscall(__NR_getpid);
 diff --git a/base/profiler/stack_copier_signal.cc b/base/profiler/stack_copier_signal.cc
-index 62ab1c02f7..facad1a070 100644
+index 62ab1c0..facad1a 100644
 --- a/base/profiler/stack_copier_signal.cc
 +++ b/base/profiler/stack_copier_signal.cc
 @@ -5,11 +5,19 @@
@@ -1378,7 +1429,7 @@ index 62ab1c02f7..facad1a070 100644
      TRACE_EVENT_END(TRACE_DISABLED_BY_DEFAULT("cpu_profiler.debug"));
      CHECK(finished_waiting);
 diff --git a/base/rand_util_posix.cc b/base/rand_util_posix.cc
-index 6560a29287..35d9fe7492 100644
+index 6560a29..35d9fe7 100644
 --- a/base/rand_util_posix.cc
 +++ b/base/rand_util_posix.cc
 @@ -31,7 +31,9 @@
@@ -1420,7 +1471,7 @@ index 6560a29287..35d9fe7492 100644
    // Return success only on total success. In case errno == ENOSYS (or any other
    // error), we'll fall through to reading from urandom below.
 diff --git a/base/synchronization/cancelable_event_posix.cc b/base/synchronization/cancelable_event_posix.cc
-index a0a8905505..a893d3a8ee 100644
+index a0a8905..a893d3a 100644
 --- a/base/synchronization/cancelable_event_posix.cc
 +++ b/base/synchronization/cancelable_event_posix.cc
 @@ -7,6 +7,7 @@
@@ -1466,7 +1517,7 @@ index a0a8905505..a893d3a8ee 100644
    if (result == 0) {
      return true;  // The semaphore was signalled.
 diff --git a/base/system/sys_info_posix.cc b/base/system/sys_info_posix.cc
-index 5460a7f35e..3d3bd67a91 100644
+index 5460a7f..3d3bd67 100644
 --- a/base/system/sys_info_posix.cc
 +++ b/base/system/sys_info_posix.cc
 @@ -43,7 +43,9 @@
@@ -1499,7 +1550,7 @@ index 5460a7f35e..3d3bd67a91 100644
  #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
  
 diff --git a/base/threading/platform_thread_internal_posix.h b/base/threading/platform_thread_internal_posix.h
-index 008e513956..d15b73f369 100644
+index 008e513..d15b73f 100644
 --- a/base/threading/platform_thread_internal_posix.h
 +++ b/base/threading/platform_thread_internal_posix.h
 @@ -11,6 +11,10 @@
@@ -1531,7 +1582,7 @@ index 008e513956..d15b73f369 100644
  
  }  // namespace base
 diff --git a/base/threading/platform_thread_linux.cc b/base/threading/platform_thread_linux.cc
-index b0dab76f9e..5a96e37c28 100644
+index b0dab76..5a96e37 100644
 --- a/base/threading/platform_thread_linux.cc
 +++ b/base/threading/platform_thread_linux.cc
 @@ -105,8 +105,13 @@ bool CanSetThreadTypeToRealtimeAudio() {
@@ -1549,7 +1600,7 @@ index b0dab76f9e..5a96e37c28 100644
  
  void SetCurrentThreadTypeImpl(ThreadType thread_type,
 diff --git a/base/threading/platform_thread_metrics_linux.cc b/base/threading/platform_thread_metrics_linux.cc
-index 13f0eb30a8..99b5d90145 100644
+index 13f0eb3..99b5d90 100644
 --- a/base/threading/platform_thread_metrics_linux.cc
 +++ b/base/threading/platform_thread_metrics_linux.cc
 @@ -15,11 +15,14 @@
@@ -1596,7 +1647,7 @@ index 13f0eb30a8..99b5d90145 100644
  
  }  // namespace base
 diff --git a/base/threading/platform_thread_posix.cc b/base/threading/platform_thread_posix.cc
-index 2c34251a84..f8762c4d44 100644
+index 2c34251..f8762c4 100644
 --- a/base/threading/platform_thread_posix.cc
 +++ b/base/threading/platform_thread_posix.cc
 @@ -26,6 +26,7 @@
@@ -1687,7 +1738,7 @@ index 2c34251a84..f8762c4d44 100644
  const char* PlatformThreadBase::GetName() {
    return ThreadIdNameManager::GetInstance()->GetName(CurrentId());
 diff --git a/base/threading/platform_thread_unittest.cc b/base/threading/platform_thread_unittest.cc
-index 9c368ce2b3..25547ae717 100644
+index 9c368ce..25547ae 100644
 --- a/base/threading/platform_thread_unittest.cc
 +++ b/base/threading/platform_thread_unittest.cc
 @@ -657,7 +657,7 @@ INSTANTIATE_TEST_SUITE_P(
@@ -1700,7 +1751,7 @@ index 9c368ce2b3..25547ae717 100644
  namespace {
  
 diff --git a/base/time/time_now_posix.cc b/base/time/time_now_posix.cc
-index 70252d7230..e08f4d1a6d 100644
+index 70252d7..e08f4d1 100644
 --- a/base/time/time_now_posix.cc
 +++ b/base/time/time_now_posix.cc
 @@ -7,6 +7,8 @@
@@ -1773,7 +1824,7 @@ index 70252d7230..e08f4d1a6d 100644
  }  // namespace subtle
  
 diff --git a/base/trace_event/process_memory_dump.cc b/base/trace_event/process_memory_dump.cc
-index 659dda87a8..fb5224818f 100644
+index 659dda8..fb52248 100644
 --- a/base/trace_event/process_memory_dump.cc
 +++ b/base/trace_event/process_memory_dump.cc
 @@ -98,6 +98,10 @@ std::optional<size_t> ProcessMemoryDump::CountResidentBytes(
@@ -1796,7 +1847,7 @@ index 659dda87a8..fb5224818f 100644
  
  // static
 diff --git a/base/tracing/trace_time.cc b/base/tracing/trace_time.cc
-index 86221ee3bb..4b2a081d0a 100644
+index 86221ee..4b2a081 100644
 --- a/base/tracing/trace_time.cc
 +++ b/base/tracing/trace_time.cc
 @@ -12,8 +12,8 @@ namespace base::tracing {
